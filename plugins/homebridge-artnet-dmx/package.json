@@ -1,0 +1,20 @@
+{
+  "name": "homebridge-artnet-dmx",
+  "version": "1.0.0",
+  "displayName": "Art-Net DMX",
+  "description": "Control DMX lighting fixtures (dimmers, RGB/RGBW, warm/cool white) from HomeKit over Art-Net.",
+  "main": "index.js",
+  "license": "MIT",
+  "keywords": ["homebridge-plugin", "artnet", "art-net", "dmx", "lighting", "homekit"],
+  "engines": {
+    "node": ">=18.0.0",
+    "homebridge": "^1.8.0 || ^2.0.0-beta.0"
+  },
+  "files": ["index.js", "lib", "config.schema.json", "README.md"],
+  "scripts": {
+    "test": "node test/engine.test.js && node test/platform.test.js"
+  },
+  "devDependencies": {
+    "hap-nodejs": "^1.1.0"
+  }
+}

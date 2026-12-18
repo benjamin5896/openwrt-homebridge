@@ -1,0 +1,128 @@
+{
+  "pluginAlias": "ArtNetDMX",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Control DMX fixtures from HomeKit over Art-Net. Universe numbers are the 0-based 15-bit Art-Net port-address (Net/SubNet/Universe combined).",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "default": "Art-Net DMX",
+        "required": true
+      },
+      "host": {
+        "title": "Default Node IP / Broadcast Address",
+        "type": "string",
+        "default": "255.255.255.255",
+        "description": "IP of your Art-Net node. Use a broadcast address (e.g. 192.168.1.255) if unsure. Can be overridden per fixture."
+      },
+      "universe": {
+        "title": "Default Universe",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 32767
+      },
+      "port": {
+        "title": "UDP Port",
+        "type": "integer",
+        "default": 6454,
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "fadeTime": {
+        "title": "Fade Time (ms)",
+        "type": "integer",
+        "default": 300,
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Default transition time for changes. 0 = instant."
+      },
+      "gamma": {
+        "title": "Gamma",
+        "type": "number",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 3,
+        "description": "1 = linear. Try 2.2 for LED fixtures if low brightness feels too bright."
+      },
+      "refreshInterval": {
+        "title": "Refresh Interval (ms)",
+        "type": "integer",
+        "default": 1000,
+        "minimum": 0,
+        "maximum": 5000,
+        "description": "Resend the full universe this often so nodes don't time out. 0 = only send on change."
+      },
+      "restoreState": {
+        "title": "Restore Last State On Start",
+        "type": "boolean",
+        "default": true
+      },
+      "fixtures": {
+        "title": "Fixtures",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "title": "Name",
+              "type": "string",
+              "required": true
+            },
+            "type": {
+              "title": "Type",
+              "type": "string",
+              "default": "color",
+              "oneOf": [
+                { "title": "Dimmer (1 channel)", "enum": ["dimmer"] },
+                { "title": "Colour (RGB / RGBW)", "enum": ["color"] },
+                { "title": "Warm / cool white", "enum": ["cct"] }
+              ]
+            },
+            "address": {
+              "title": "Start Channel",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 512,
+              "required": true
+            },
+            "channelOrder": {
+              "title": "Channel Order",
+              "type": "string",
+              "placeholder": "rgb",
+              "description": "Colour: letters r g b w (white) d (master dimmer), e.g. rgb, grb, rgbw, drgb. Warm/cool: w c d, e.g. wc, cw. Ignored for dimmers.",
+              "condition": {
+                "functionBody": "return model.fixtures && model.fixtures[arrayIndices] && model.fixtures[arrayIndices].type !== 'dimmer';"
+              }
+            },
+            "universe": {
+              "title": "Universe Override",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "host": {
+              "title": "Node IP Override",
+              "type": "string"
+            },
+            "fadeTime": {
+              "title": "Fade Time Override (ms)",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "gamma": {
+              "title": "Gamma Override",
+              "type": "number",
+              "minimum": 1,
+              "maximum": 3
+            }
+          }
+        }
+      }
+    }
+  }
+}
