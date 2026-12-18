@@ -1,0 +1,158 @@
+name: Build Homebridge for OpenWrt (arm_cortex-a7_neon-vfpv4)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # needed to create releases/tags
+    concurrency:
+      group: homebridge-release   # stops two runs picking the same version
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 curl zstd xz-utils file
+
+      - name: Download and extract OpenWrt 25.12.4 SDK
+        run: |
+          mkdir -p /tmp/sdk
+          BASE_URL="https://downloads.openwrt.org/releases/25.12.4/targets/ipq40xx/chromium"
+          SDK_FILE=$(curl -fsSL "$BASE_URL/" | grep -oE 'openwrt-sdk-25\.12\.4-ipq40xx-chromium_[^"]+\.tar\.(zst|xz)' | head -n 1)
+          test -n "$SDK_FILE"
+          curl -fsSL "$BASE_URL/$SDK_FILE" -o "/tmp/$SDK_FILE"
+          tar -xf "/tmp/$SDK_FILE" -C /tmp/sdk --strip-components=1
+
+      - name: Download Node.js headers matching v24.22.3
+        run: |
+          mkdir -p /tmp/node-headers
+          curl -fsSL "https://nodejs.org/dist/v24.22.3/node-v24.22.3-headers.tar.xz" -o /tmp/node-headers.tar.xz || \
+          curl -fsSL "https://nodejs.org/dist/v24.15.0/node-v24.15.0-headers.tar.xz" -o /tmp/node-headers.tar.xz
+          tar -xf /tmp/node-headers.tar.xz -C /tmp/node-headers --strip-components=1
+
+      - name: Pack local plugins
+        run: |
+          mkdir -p /tmp/local-plugins
+          for dir in plugins/*/; do
+            npm pack "./$dir" --pack-destination /tmp/local-plugins
+          done
+          ls -l /tmp/local-plugins
+
+      - name: Install and cross-compile all modules
+        run: |
+          GCC_BIN=$(find /tmp/sdk/staging_dir -type f -name 'arm-openwrt-linux-musl*-gcc' 2>/dev/null | head -n 1)
+          if [ -z "$GCC_BIN" ]; then
+            echo "Could not find cross-gcc in /tmp/sdk/staging_dir"
+            find /tmp/sdk -maxdepth 4
+            exit 1
+          fi
+          echo "Using compiler: $GCC_BIN"
+
+          TOOLCHAIN_BIN=$(dirname "$GCC_BIN")
+          TOOLCHAIN_ROOT=$(dirname "$TOOLCHAIN_BIN")
+          export STAGING_DIR="/tmp/sdk/staging_dir"
+          export PATH="$TOOLCHAIN_BIN:$PATH"
+
+          export CC="$(basename "$GCC_BIN")"
+          export CXX="${CC%-gcc}-g++"
+          export AR="${CC%-gcc}-ar"
+          export LD="${CC%-gcc}-ld"
+          export RANLIB="${CC%-gcc}-ranlib"
+
+          # musl includes openpty/forkpty in libc rather than a separate libutil
+          "$AR" rcs "$TOOLCHAIN_ROOT/lib/libutil.a"
+
+          export npm_config_arch=arm
+          export npm_config_target_arch=arm
+          export npm_config_platform=linux
+          export npm_config_target_platform=linux
+          export npm_config_libc=musl
+          export npm_config_nodedir=/tmp/node-headers
+          export npm_config_build_from_source=true
+
+          "$CC" --version
+
+          mkdir -p /tmp/openwrt-prefix/lib
+          npm install --prefix /tmp/openwrt-prefix -g \
+            --build-from-source \
+            --nodedir=/tmp/node-headers \
+            --no-audit --no-fund \
+            homebridge \
+            homebridge-config-ui-x \
+            @nubisco/homebridge-tuya-local-platform \
+            homebridge-denon-tv \
+            homebridge-miot \
+            homebridge-wol \
+            /tmp/local-plugins/*.tgz
+
+      - name: Verify all native modules are ARM/musl
+        run: |
+          mapfile -t NODES < <(find /tmp/openwrt-prefix/lib/node_modules -name "*.node")
+          echo "Found ${#NODES[@]} native modules"
+          if [ "${#NODES[@]}" -eq 0 ]; then
+            echo "WARNING: no native modules were built, nothing to verify"
+            exit 0
+          fi
+          for f in "${NODES[@]}"; do
+            info=$(file "$f")
+            echo "$info"
+            echo "$info" | grep -q "ARM, EABI5" || { echo "ERROR: not ARM: $f"; exit 1; }
+            if strings "$f" | grep -q "ld-linux-armhf.so.3"; then
+              echo "ERROR: glibc reference in $f"
+              exit 1
+            fi
+          done
+
+      - name: Package global prefix
+        run: |
+          tar -czf homebridge-openwrt-armv7.tar.gz --owner=0 --group=0 -C /tmp/openwrt-prefix .
+
+      - name: Work out next version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          LATEST=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          if [ -z "$LATEST" ]; then
+            NEXT="1.0.0"
+          else
+            IFS=. read -r MAJOR MINOR PATCH <<< "${LATEST#v}"
+            NEXT="$MAJOR.$MINOR.$((PATCH + 1))"
+          fi
+          echo "Latest: ${LATEST:-none}, next: $NEXT"
+          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
+
+      - name: Create release with tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          cat > release-notes.md <<EOF
+          Prebuilt Homebridge bundle for OpenWrt 25.12.4 (arm_cortex-a7_neon-vfpv4, musl).
+
+          Includes: homebridge, homebridge-config-ui-x, @nubisco/homebridge-tuya-local-platform, homebridge-denon-tv, homebridge-miot, homebridge-wol, homebridge-artnet-dmx.
+
+          Extract into /usr on the router (next to the apk-installed Node and npm):
+
+              tar -xzf homebridge-openwrt-armv7.tar.gz -C /usr
+
+          If your browser already decompressed the download to a plain .tar, drop the z:
+
+              tar -xf homebridge-openwrt-armv7.tar -C /usr
+
+          Do not download it into /tmp on the router, which is a small RAM disk. Copy it to /usr or stream it over SSH instead.
+          EOF
+          gh release create "v$VERSION" homebridge-openwrt-armv7.tar.gz \
+            --target "$GITHUB_SHA" \
+            --title "Homebridge for OpenWrt v$VERSION" \
+            --notes-file release-notes.md
